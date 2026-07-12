@@ -1,0 +1,16 @@
+# Downloaded runtimes and install state
+node/
+pi/
+git/
+tmp/
+
+# Portable pi agent dir (user state: settings, auth, sessions, packages)
+data/
+
+# User config (may contain API keys)
+config
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,58 @@
+# Pi Portable - Configuration (OPTIONAL)
+#
+# This file is NOT required. Without it, run `/login` inside pi to authenticate
+# with a subscription provider (Claude Pro/Max, ChatGPT Plus/Pro, Copilot), or
+# set an API key here. Credentials persist in data/ on this drive.
+#
+# Only create a "config" file if you need one of these:
+#   - API key authentication (instead of /login)
+#   - Custom API endpoint / base URL
+#   - Proxy or other pi environment variables
+#
+# To use: copy this file to "config" (no extension) and uncomment what you need.
+# Lines are KEY=VALUE; blank lines and # comments are ignored.
+
+# ---- API keys (pick the provider[s] you use) ----
+# Anthropic
+# ANTHROPIC_API_KEY=sk-ant-...
+# OpenAI
+# OPENAI_API_KEY=sk-...
+# Google Gemini
+# GEMINI_API_KEY=...
+# OpenRouter
+# OPENROUTER_API_KEY=sk-or-...
+# DeepSeek
+# DEEPSEEK_API_KEY=sk-...
+# xAI
+# XAI_API_KEY=...
+# Groq / Cerebras / Mistral / NVIDIA / Together / Fireworks / Hugging Face / Kimi / MiniMax
+# GROQ_API_KEY=...
+# CEREBRAS_API_KEY=...
+# MISTRAL_API_KEY=...
+# NVIDIA_API_KEY=...
+# TOGETHER_API_KEY=...
+# FIREWORKS_API_KEY=...
+# HF_TOKEN=...
+# KIMI_API_KEY=...
+# MINIMAX_API_KEY=...
+
+# ---- Cloud platforms ----
+# Azure OpenAI:
+#   AZURE_OPENAI_API_KEY=...
+#   AZURE_OPENAI_BASE_URL=https://your-resource.ai.azure.com
+# Amazon Bedrock (profile or keys):
+#   AWS_PROFILE=your-profile
+#   AWS_REGION=us-east-1
+# Google Vertex AI uses Application Default Credentials (run `gcloud auth`)
+
+# ---- Provider / model defaults (optional shorthand) ----
+# PI_DEFAULT_PROVIDER=anthropic
+# PI_DEFAULT_MODEL=claude-sonnet-4-20250514
+
+# ---- Proxy (if pi traffic must go through a proxy) ----
+# HTTP_PROXY=http://127.0.0.1:7890
+# HTTPS_PROXY=http://127.0.0.1:7890
+
+# ---- Portable behaviour flags (these are set by the launcher; shown for reference) ----
+# PI_CODING_AGENT_DIR=<this folder>/data    # keep all state on the drive
+# PI_SKIP_VERSION_CHECK=1                  # don't phone home for updates, we run `update`

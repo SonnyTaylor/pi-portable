@@ -1,0 +1,9 @@
+# Force correct line endings per file type
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.sh  text eol=lf
+*.js  text eol=lf
+*.md  text eol=lf
+*.example text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
