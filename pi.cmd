@@ -351,12 +351,14 @@ if not exist "!NODE_DIR!\node.exe" (
     call :download_node
     if errorlevel 1 ( echo   [Error] Failed to download Node.js. & pause & exit /b 1 )
 )
-:: Forward remaining args (if any) to sync.js
+:: Forward remaining args (if any) to sync.js. Each arg is re-quoted so paths
+:: containing spaces (e.g. --source "C:\Users\First Last\.pi\agent") survive;
+:: node strips the outer quotes, so bare flags like --dry-run are unaffected.
 set "SYNC_ARGS="
 :sync_arg_loop
 shift
 if "%~1"=="" goto :sync_run
-set "SYNC_ARGS=!SYNC_ARGS! %~1"
+set SYNC_ARGS=!SYNC_ARGS! "%~1"
 goto :sync_arg_loop
 :sync_run
 "!NODE_DIR!\node.exe" "!ROOT!\sync.js"!SYNC_ARGS!
@@ -375,7 +377,8 @@ if not exist "!NODE_DIR!\node.exe" (
     call :download_node
     if errorlevel 1 ( echo   [Error] Failed to download Node.js. & pause & exit /b 1 )
 ) else (
-    set /p SV=<"!NODE_DIR!\.version"
+    set "SV=?"
+    if exist "!NODE_DIR!\.version" set /p SV=<"!NODE_DIR!\.version"
     echo   Node.js v!SV! already present.
 )
 call :resolve_pi_cli
@@ -383,7 +386,8 @@ if not exist "!PI_CLI!" (
     call :download_pi
     if errorlevel 1 ( echo   [Error] Failed to download pi. & pause & exit /b 1 )
 ) else (
-    set /p PV=<"!PI_DIR!\.version"
+    set "PV=?"
+    if exist "!PI_DIR!\.version" set /p PV=<"!PI_DIR!\.version"
     echo   pi v!PV! already installed.
 )
 if not exist "!GIT_DIR!\bin\bash.exe" (

@@ -266,6 +266,11 @@ function installPiVersion(version, log) {
         [npmCli, "install", "-g", "--prefix", prefix, "--ignore-scripts", "--min-release-age=0",
          "--no-fund", "--no-audit", "--loglevel=error", "--progress=false", spec],
         { stdio: "inherit" });
+    if (r.status === 0) {
+        // Record the version the way the launchers do (Download-Pi writes this),
+        // so `version`/`setup`/`doctor` don't choke on a missing pi/.version.
+        try { fs.writeFileSync(path.join(prefix, ".version"), version, "utf8"); } catch {}
+    }
     return r.status === 0;
 }
 

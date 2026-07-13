@@ -309,12 +309,12 @@ case "${1:-}" in
         if ! node_exe >/dev/null 2>&1; then
             download_node
         else
-            echo "  Node.js v$(cat "$NODE_DIR/.version") already present."
+            echo "  Node.js v$(cat "$NODE_DIR/.version" 2>/dev/null || echo '?') already present."
         fi
         if ! pi_cli_js >/dev/null 2>&1; then
             download_pi
         else
-            echo "  pi v$(cat "$PI_DIR/.version") already installed."
+            echo "  pi v$(cat "$PI_DIR/.version" 2>/dev/null || echo '?') already installed."
         fi
         echo
         echo "  Setup complete! This drive is ready to run offline."

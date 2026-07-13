@@ -381,9 +381,17 @@ if ($args[0] -eq 'setup') {
     Write-Host ''
     if (-not (Test-Online)) { Write-Host '  [Error] No internet connection. Run setup online.'; exit 1 }
     if (-not (Get-NodeExe)) { Download-Node }
-    else { Write-Host "  Node.js v$((Get-Content (Join-Path $NODE_DIR '.version') -Raw).Trim()) already present." }
+    else {
+        $nvf = Join-Path $NODE_DIR '.version'
+        $nv = if (Test-Path $nvf) { (Get-Content $nvf -Raw).Trim() } else { '?' }
+        Write-Host "  Node.js v$nv already present."
+    }
     if (-not (Get-PiCli)) { Download-Pi }
-    else { Write-Host "  pi v$((Get-Content (Join-Path $PI_DIR '.version') -Raw).Trim()) already installed." }
+    else {
+        $pvf = Join-Path $PI_DIR '.version'
+        $pv = if (Test-Path $pvf) { (Get-Content $pvf -Raw).Trim() } else { '?' }
+        Write-Host "  pi v$pv already installed."
+    }
     if (-not (Test-Path (Join-Path $GIT_DIR 'bin\bash.exe'))) {
         Write-Host '  Downloading Portable Git...'; Write-Host ''
         Download-Git
