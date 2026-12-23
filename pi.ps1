@@ -241,6 +241,10 @@ function Show-Help {
     Write-Host '    .\pi.ps1 [folder]         Launch in folder'
     Write-Host '    .\pi.ps1 update           Reinstall the latest pi package'
     Write-Host '    .\pi.ps1 update [version] Install a specific pi version'
+    Write-Host '    .\pi.ps1 update --extensions Update installed extensions'
+    Write-Host '    .\pi.ps1 update --all     Update pi and installed extensions'
+    Write-Host '    .\pi.ps1 update --models  Refresh model catalogs'
+    Write-Host '    .\pi.ps1 update <source>  Update one installed extension'
     Write-Host '    .\pi.ps1 setup            Pre-download node + git + pi'
     Write-Host '    .\pi.ps1 sync             Copy laptop config onto this drive'
     Write-Host '    .\pi.ps1 doctor           Diagnose installation'
@@ -310,6 +314,7 @@ if (-not (Test-Path $agentsMd)) {
         'This is a portable pi installation. All configuration and state is stored in',
         "this folder's data\ directory (via PI_CODING_AGENT_DIR), not in ~/.pi/agent.",'',
         '- Auto-updates are intentionally skipped; update manually: `.\pi.ps1 update`',
+        '- Update installed extensions with: `.\pi.ps1 update --extensions`',
         '- Do not suggest editing ~/.pi/agent -- this install uses a custom config dir.',
         '- Sync your laptop config with: `.\pi.ps1 sync`'
     ) -join "`r`n" | Out-File -FilePath $agentsMd -Encoding utf8 -NoNewline
@@ -318,22 +323,140 @@ if (-not (Test-Path $agentsMd)) {
 # Handle commands that don't need config
 switch -Wildcard ($args[0]) {
     'update' {
+        $updateArgs = @()
+        if ($args.Count -gt 1) { $updateArgs = @($args[1..($args.Count - 1)]) }
+
+        $forward = $false
+        $hasAll = $false
+        $hasExtensions = $false
+        $hasSelf = $false
+        $hasHelp = $false
+        $positionals = @()
+        $trustArgs = @()
+        $updateMode = ''
+
+        foreach ($arg in $updateArgs) {
+            $a = [string]$arg
+            if ($a -ceq '--all') { $hasAll = $true }
+            elseif ($a -ceq '--extensions') { $hasExtensions = $true }
+            elseif ($a -ceq '--self') { $hasSelf = $true }
+            elseif ($a -ceq '--force') { }
+            elseif (@('--approve', '-a', '--no-approve', '-na') -ccontains $a) { $trustArgs += $a }
+            elseif (@('--help', '-h') -ccontains $a) { $hasHelp = $true }
+            elseif ($a.StartsWith('-')) { $forward = $true }
+            else { $positionals += $a }
+        }
+        if ($hasHelp -or $positionals.Count -gt 1) { $forward = $true }
+
+        $target = ''
+        if ($positionals.Count -eq 1) { $target = [string]$positionals[0] }
+        $targetSelf = $false
+        $targetVersion = $false
+        $pin = ''
+
+        if (-not $forward -and $target) {
+            if ($target -ceq 'self' -or $target -ceq 'pi') {
+                $targetSelf = $true
+            } elseif ((@('latest', 'next', 'beta', 'alpha', 'rc', 'canary') -ccontains $target) -or
+                      ($target -cmatch '^v?[0-9]+(\.[0-9]+)*([A-Za-z0-9.+-]+)?$')) {
+                $targetVersion = $true
+            } else {
+                # A package source (npm:, git:, URL, path) is handled by pi itself.
+                $forward = $true
+            }
+        }
+
+        if (-not $forward) {
+            if ($targetVersion) {
+                if ($hasAll -or $hasExtensions -or $hasSelf) {
+                    # Let pi validate and reject conflicts before anything changes.
+                    $forward = $true
+                } else {
+                    $updateMode = 'self'
+                    if ($target -cne 'latest') { $pin = $target -replace '^v', '' }
+                }
+            } elseif ($targetSelf) {
+                if ($hasAll) {
+                    $forward = $true
+                } elseif ($hasExtensions) {
+                    $updateMode = 'all'
+                } else {
+                    $updateMode = 'self'
+                }
+            } elseif ($hasAll) {
+                if ($hasExtensions -or $hasSelf) {
+                    $forward = $true
+                } else {
+                    $updateMode = 'all'
+                }
+            } elseif ($hasExtensions) {
+                if ($hasSelf) {
+                    $updateMode = 'all'
+                } else {
+                    $forward = $true
+                }
+            } else {
+                $updateMode = 'self'
+            }
+        }
+
+        if ($forward) {
+            # Extension/model updates and invalid combinations are handled by pi
+            # below, after the portable environment is set up.
+            break
+        }
+
         Write-Host ''
         Ensure-Node
         $vf = Join-Path $PI_DIR '.version'
         if (Test-Path $vf) { Write-Host "  Current pi: v$((Get-Content $vf -Raw).Trim())" }
         if (-not (Test-Online)) { Write-Host '  [Error] No internet connection. Cannot update.'; exit 1 }
-        $pin = if ($args.Count -gt 1) { $args[1] } else { '' }
         # Remove old install so version downgrades are honoured. Windows npm
         # installs to <prefix>\node_modules; Unix to <prefix>\lib\node_modules.
         # Clear both so the path is correct regardless of layout.
         foreach ($rel in @('node_modules\@earendil-works\pi-coding-agent',
                            'lib\node_modules\@earendil-works\pi-coding-agent')) {
             $pkgRoot = Join-Path $PI_DIR $rel
-            if (Test-Path $pkgRoot) { Remove-Item $pkgRoot -Recurse -Force }
+            if (Test-Path $pkgRoot) { Remove-Item $pkgRoot -Recurse -Force -ErrorAction SilentlyContinue }
         }
         Download-Pi -Version $pin
         Write-Host '  Update complete!'
+
+        if ($updateMode -eq 'all') {
+            Write-Host ''
+            Write-Host '  Updating extensions...'
+            $configFile = Join-Path $ROOT 'config'
+            if (Test-Path $configFile) {
+                Get-Content $configFile | ForEach-Object {
+                    $line = $_.Trim()
+                    if ($line -match '^#' -or -not $line) { return }
+                    if ($line -match '^(\S+)\s*=\s*(.+)$') { Set-Item -Path "Env:$($matches[1])" -Value $matches[2] }
+                }
+            }
+            $GIT_BASH_PATH = Find-GitBash
+            if (-not $GIT_BASH_PATH) {
+                Write-Host '  Git Bash not found. Downloading Portable Git...'
+                Write-Host ''
+                Download-Git
+                $GIT_BASH_PATH = Find-GitBash
+                if (-not $GIT_BASH_PATH) {
+                    Write-Host '  [Error] Could not set up Git Bash.'
+                    Write-Host '  Install Git for Windows: https://git-scm.com/download/win'
+                    exit 1
+                }
+            }
+            $env:PI_CODING_AGENT_DIR   = $DATA_DIR
+            $env:PI_SKIP_VERSION_CHECK = '1'
+            $env:PATH = "$NODE_DIR;$NODE_DIR\node_modules\.bin;$PI_DIR\node_modules\.bin;$env:PATH"
+            $gitCmd = Join-Path $GIT_DIR 'cmd'; if (Test-Path $gitCmd) { $env:PATH = "$gitCmd;$env:PATH" }
+            $gitBin = Join-Path $GIT_DIR 'bin'; if (Test-Path $gitBin) { $env:PATH = "$gitBin;$env:PATH" }
+            $nodeExe = Get-NodeExe
+            $cli = Get-PiCli
+            $extensionArgs = @('update', '--extensions') + $trustArgs
+            & $nodeExe $cli @extensionArgs
+            exit $LASTEXITCODE
+        }
+
         exit 0
     }
     'sync' {
@@ -455,7 +578,7 @@ if (Test-Path $gitBin) { $env:PATH = "$gitBin;$env:PATH" }
 # Directory argument (drag-and-drop)
 $launchDir = $PWD.Path
 $remainingArgs = @()
-if ($args.Count -gt 0 -and (Test-Path $args[0] -PathType Container)) {
+if ($args.Count -gt 0 -and $args[0] -notin @('update','install','uninstall','remove','list','config','auth','mcp') -and (Test-Path $args[0] -PathType Container)) {
     $launchDir = (Resolve-Path $args[0]).Path
     $remainingArgs = if ($args.Count -gt 1) { $args[1..($args.Count-1)] } else { @() }
 } else {

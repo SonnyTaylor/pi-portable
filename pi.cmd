@@ -49,6 +49,7 @@ if not exist "!DATA_DIR!\AGENTS.md" (
         echo this folder's data\ directory ^(via PI_CODING_AGENT_DIR^), not in ~/.pi/agent.
         echo.
         echo - Auto-updates are intentionally skipped; update manually: `.\pi.ps1 update`
+        echo - Update installed extensions with: `.\pi.ps1 update --extensions`
         echo - Do not suggest editing ~/.pi/agent -- this install uses a custom config dir.
         echo - Sync your laptop config with: `.\pi.ps1 sync`
     )
@@ -59,10 +60,16 @@ if /i "%~1"=="-h" goto :cmd_help
 if /i "%~1"=="version" goto :cmd_version
 if /i "%~1"=="--version" goto :cmd_version
 if /i "%~1"=="-v" goto :cmd_version
-if /i "%~1"=="update" goto :cmd_update
+if /i "%~1"=="update" (
+    call :classify_update %*
+    if "!UPDATE_MODE!"=="forward" goto :cmd_launch
+    goto :cmd_update
+)
 if /i "%~1"=="sync" goto :cmd_sync
 if /i "%~1"=="setup" goto :cmd_setup
 if /i "%~1"=="doctor" goto :cmd_doctor
+
+:cmd_launch
 
 :: Load config (optional)
 if exist "!ROOT!\config" (
@@ -134,13 +141,23 @@ if exist "!GIT_DIR!\cmd" set "PATH=!GIT_DIR!\cmd;!PATH!"
 if exist "!GIT_DIR!\bin" set "PATH=!GIT_DIR!\bin;!PATH!"
 
 :: Launch (first arg may be a folder -> drag-and-drop)
+if /i "%~1"=="update" goto :cmd_run
+if /i "%~1"=="install" goto :cmd_run
+if /i "%~1"=="uninstall" goto :cmd_run
+if /i "%~1"=="remove" goto :cmd_run
+if /i "%~1"=="list" goto :cmd_run
+if /i "%~1"=="config" goto :cmd_run
+if /i "%~1"=="auth" goto :cmd_run
+if /i "%~1"=="mcp" goto :cmd_run
 if "%~1" neq "" (
     pushd "%~1" 2>nul && (
         "!NODE_DIR!\node.exe" "!PI_CLI!"
+        set "LAUNCH_RC=!ERRORLEVEL!"
         popd
-        exit /b !errorlevel!
+        exit /b !LAUNCH_RC!
     )
 )
+:cmd_run
 "!NODE_DIR!\node.exe" "!PI_CLI!" %*
 exit /b !errorlevel!
 
@@ -217,14 +234,22 @@ if defined PIN_VERSION (
 ) else (
     echo   Installing latest pi...
 )
-"!NODE_DIR!\node.exe" "!NODE_DIR!\node_modules\npm\bin\npm-cli.js" install -g --prefix "!PI_DIR!" --ignore-scripts --min-release-age=0 --no-fund --no-audit --loglevel=error --progress=false !PI_SPEC!
+"!NODE_DIR!\node.exe" "!NODE_DIR!\node_modules\npm\bin\npm-cli.js" install -g --prefix "!PI_DIR!" --ignore-scripts --min-release-age=0 --no-fund --no-audit --loglevel=error --progress=false "!PI_SPEC!"
 if errorlevel 1 exit /b 1
 call :resolve_pi_pkg
 set "PI_VER=?"
-if exist "!PI_PKG!" for /f "delims=" %%v in ('"!NODE_DIR!\node.exe" -e "console.log(require(process.env.PI_PKG).version)" 2^>nul') do set "PI_VER=%%v"
+if exist "!PI_PKG!" call :read_pi_version
 echo !PI_VER!> "!PI_DIR!\.version"
 echo   pi v!PI_VER! ready.
 echo.
+exit /b 0
+
+
+:read_pi_version
+del "!TMP_DIR!\pi-version.tmp" >nul 2>&1
+"!NODE_DIR!\node.exe" -e "console.log(require(process.env.PI_PKG).version)" > "!TMP_DIR!\pi-version.tmp" 2>nul
+if exist "!TMP_DIR!\pi-version.tmp" set /p PI_VER=<"!TMP_DIR!\pi-version.tmp"
+del "!TMP_DIR!\pi-version.tmp" >nul 2>&1
 exit /b 0
 
 
@@ -330,15 +355,182 @@ if exist "!PI_DIR!\.version" (
 )
 call :check_online
 if errorlevel 1 ( echo   [Error] No internet connection. Cannot update. & pause & exit /b 1 )
-if "%~2" neq "" set "PIN_VERSION=%~2"
+
+set "PIN_VERSION=!UPDATE_PIN!"
 set "PKG_ROOT=!PI_DIR!\node_modules\@earendil-works\pi-coding-agent"
-if exist "!PKG_ROOT!" rmdir /s /q "!PKG_ROOT!"
+if exist "!PKG_ROOT!" rmdir /s /q "!PKG_ROOT!" >nul 2>&1
 set "PKG_ROOT2=!PI_DIR!\lib\node_modules\@earendil-works\pi-coding-agent"
-if exist "!PKG_ROOT2!" rmdir /s /q "!PKG_ROOT2!"
+if exist "!PKG_ROOT2!" rmdir /s /q "!PKG_ROOT2!" >nul 2>&1
 call :download_pi
 if errorlevel 1 ( echo   Update failed. & pause & exit /b 1 )
 echo   Update complete!
+
+set "UPDATE_RC=0"
+if "!UPDATE_MODE!"=="all" (
+    echo.
+    echo   Updating extensions...
+    rem Load config (optional)
+    if exist "!ROOT!\config" (
+        for /f "usebackq eol=# tokens=1,* delims==" %%a in ("!ROOT!\config") do (
+            if not "%%b"=="" set "%%a=%%b"
+        )
+    )
+    call :find_git_bash
+    if not defined GIT_BASH_PATH (
+        echo   Git Bash not found. Downloading Portable Git...
+        call :download_git
+        if errorlevel 1 (
+            echo   [Error] Could not set up Git Bash.
+            echo   Install Git for Windows: https://git-scm.com/download/win
+            pause
+            exit /b 1
+        )
+        call :find_git_bash
+    )
+    call :resolve_pi_cli
+    set "PI_CODING_AGENT_DIR=!DATA_DIR!"
+    set "PI_SKIP_VERSION_CHECK=1"
+    set "PATH=!NODE_DIR!;!NODE_DIR!\node_modules\.bin;!PI_DIR!\node_modules\.bin;!PATH!"
+    if exist "!GIT_DIR!\cmd" set "PATH=!GIT_DIR!\cmd;!PATH!"
+    if exist "!GIT_DIR!\bin" set "PATH=!GIT_DIR!\bin;!PATH!"
+    "!NODE_DIR!\node.exe" "!PI_CLI!" update --extensions !UPDATE_TRUST!
+    set "UPDATE_RC=!ERRORLEVEL!"
+)
 pause
+exit /b !UPDATE_RC!
+
+
+:classify_update
+set "UPDATE_MODE=forward"
+set "UPDATE_PIN="
+set "UPDATE_TRUST="
+set "CU_ALL=0"
+set "CU_EXT=0"
+set "CU_SELF=0"
+set "CU_HELP=0"
+set "CU_FORWARD=0"
+set "CU_COUNT=0"
+set "CU_TARGET="
+shift
+
+:cu_loop
+if "%~1"=="" goto :cu_decide
+set "CU_ARG=%~1"
+if "!CU_ARG!"=="--all" (
+    set "CU_ALL=1"
+    goto :cu_next
+)
+if "!CU_ARG!"=="--extensions" (
+    set "CU_EXT=1"
+    goto :cu_next
+)
+if "!CU_ARG!"=="--self" (
+    set "CU_SELF=1"
+    goto :cu_next
+)
+if "!CU_ARG!"=="--force" goto :cu_next
+if "!CU_ARG!"=="--approve" (
+    set "CU_TRUST=!CU_TRUST! --approve"
+    goto :cu_next
+)
+if "!CU_ARG!"=="-a" (
+    set "CU_TRUST=!CU_TRUST! -a"
+    goto :cu_next
+)
+if "!CU_ARG!"=="--no-approve" (
+    set "CU_TRUST=!CU_TRUST! --no-approve"
+    goto :cu_next
+)
+if "!CU_ARG!"=="-na" (
+    set "CU_TRUST=!CU_TRUST! -na"
+    goto :cu_next
+)
+if "!CU_ARG!"=="--help" (
+    set "CU_HELP=1"
+    goto :cu_next
+)
+if "!CU_ARG!"=="-h" (
+    set "CU_HELP=1"
+    goto :cu_next
+)
+set "CU_FIRST=!CU_ARG:~0,1!"
+if "!CU_FIRST!"=="-" (
+    set "CU_FORWARD=1"
+    goto :cu_next
+)
+set /a CU_COUNT+=1
+if !CU_COUNT! equ 1 set "CU_TARGET=!CU_ARG!"
+goto :cu_next
+
+:cu_next
+shift
+goto :cu_loop
+
+:cu_decide
+if !CU_COUNT! gtr 1 set "CU_FORWARD=1"
+if "!CU_HELP!"=="1" set "CU_FORWARD=1"
+if "!CU_FORWARD!"=="1" exit /b 0
+set "CU_TSELF=0"
+set "CU_TVER=0"
+if !CU_COUNT! equ 0 goto :cu_no_target
+if "!CU_TARGET!"=="self" set "CU_TSELF=1"
+if "!CU_TARGET!"=="pi" set "CU_TSELF=1"
+if "!CU_TARGET!"=="latest" set "CU_TVER=1"
+if "!CU_TARGET!"=="next" set "CU_TVER=1"
+if "!CU_TARGET!"=="beta" set "CU_TVER=1"
+if "!CU_TARGET!"=="alpha" set "CU_TVER=1"
+if "!CU_TARGET!"=="rc" set "CU_TVER=1"
+if "!CU_TARGET!"=="canary" set "CU_TVER=1"
+if "!CU_TSELF!"=="0" if "!CU_TVER!"=="0" (
+    set "CU_FIRST=!CU_TARGET:~0,1!"
+    set "CU_SECOND=!CU_TARGET:~1,1!"
+    if "!CU_FIRST!"=="v" set "CU_FIRST=!CU_SECOND!"
+    for %%d in (0 1 2 3 4 5 6 7 8 9) do if "!CU_FIRST!"=="%%d" set "CU_TVER=1"
+)
+if "!CU_TSELF!"=="1" goto :cu_target_self
+if "!CU_TVER!"=="1" goto :cu_target_version
+set "CU_FORWARD=1"
+exit /b 0
+
+:cu_no_target
+if "!CU_ALL!"=="1" goto :cu_no_all
+if "!CU_EXT!"=="1" goto :cu_no_ext
+goto :cu_mode_self
+
+:cu_no_all
+if "!CU_EXT!"=="1" set "CU_FORWARD=1"
+if "!CU_SELF!"=="1" set "CU_FORWARD=1"
+if "!CU_FORWARD!"=="1" exit /b 0
+goto :cu_mode_all
+
+:cu_no_ext
+if "!CU_SELF!"=="1" goto :cu_mode_all
+set "CU_FORWARD=1"
+exit /b 0
+
+:cu_target_version
+if "!CU_ALL!"=="1" set "CU_FORWARD=1"
+if "!CU_EXT!"=="1" set "CU_FORWARD=1"
+if "!CU_SELF!"=="1" set "CU_FORWARD=1"
+if "!CU_FORWARD!"=="1" exit /b 0
+if "!CU_TARGET!"=="latest" goto :cu_mode_self
+set "UPDATE_PIN=!CU_TARGET!"
+if "!UPDATE_PIN:~0,1!"=="v" set "UPDATE_PIN=!UPDATE_PIN:~1!"
+goto :cu_mode_self
+
+:cu_target_self
+if "!CU_ALL!"=="1" set "CU_FORWARD=1"
+if "!CU_FORWARD!"=="1" exit /b 0
+if "!CU_EXT!"=="1" goto :cu_mode_all
+goto :cu_mode_self
+
+:cu_mode_self
+set "UPDATE_MODE=self"
+exit /b 0
+
+:cu_mode_all
+set "UPDATE_MODE=all"
+set "UPDATE_TRUST=!CU_TRUST!"
 exit /b 0
 
 
@@ -415,6 +607,10 @@ echo     pi.cmd                  Launch pi in current directory
 echo     pi.cmd [folder]         Launch in folder ^(drag-and-drop^)
 echo     pi.cmd update           Reinstall the latest pi package
 echo     pi.cmd update [version] Install a specific pi version
+echo     pi.cmd update --extensions Update installed extensions
+echo     pi.cmd update --all     Update pi and installed extensions
+echo     pi.cmd update --models  Refresh model catalogs
+echo     pi.cmd update ^<source^>  Update one installed extension
 echo     pi.cmd setup            Pre-download node + git + pi
 echo     pi.cmd sync             Copy laptop config onto this drive
 echo     pi.cmd doctor          Diagnose installation
