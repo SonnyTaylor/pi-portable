@@ -65,6 +65,18 @@ pi.cmd                      # Windows (CMD fallback)
 .\pi.ps1 update 0.80.2
 ./pi.sh update 0.80.2
 
+# Update installed extensions/packages
+.\pi.ps1 update --extensions
+./pi.sh update --extensions
+
+# Update pi and installed extensions
+.\pi.ps1 update --all
+./pi.sh update --all
+
+# Refresh model catalogs
+.\pi.ps1 update --models
+./pi.sh update --models
+
 # Sync your laptop's pi config onto this drive
 .\pi.ps1 sync               # Windows
 ./pi.sh sync                 # macOS/Linux
@@ -85,6 +97,7 @@ pi.cmd                      # Windows (CMD fallback)
 ```
 
 Auto-update checks are disabled by design (`PI_SKIP_VERSION_CHECK=1`). The pi package stays exactly where you put it until you run `update`.
+`update --extensions`, `update --models`, and `update <source>` are delegated to pi's own package commands. `update --all` first updates pi with the portable Node/npm and then updates installed packages.
 
 ## The `sync` command
 

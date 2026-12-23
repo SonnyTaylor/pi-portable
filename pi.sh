@@ -36,6 +36,10 @@ show_help() {
     ./pi.sh [folder]         Launch in the specified folder
     ./pi.sh update           Reinstall the latest pi package
     ./pi.sh update [version] Install a specific pi version (e.g. 0.80.2)
+    ./pi.sh update --extensions Update installed extensions
+    ./pi.sh update --all     Update pi and installed extensions
+    ./pi.sh update --models  Refresh model catalogs
+    ./pi.sh update <source>  Update one installed extension
     ./pi.sh setup            Pre-download node + git + pi for offline use
     ./pi.sh sync             Copy laptop's ~/.pi/agent config onto this drive
     ./pi.sh doctor           Diagnose installation and environment
@@ -251,6 +255,7 @@ This is a portable pi installation. All configuration and state is stored in
 this folder's data/ directory (via PI_CODING_AGENT_DIR), not in ~/.pi/agent.
 
 - Auto-updates are intentionally skipped; update manually: `./pi.sh update`
+- Update installed extensions with: `./pi.sh update --extensions`
 - Do not suggest editing ~/.pi/agent -- this install uses a custom config dir.
 - Sync your laptop config with: `./pi.sh sync`
 AGENTSMD
@@ -271,23 +276,124 @@ case "${1:-}" in
         exit 0
         ;;
     update)
-        echo
-        ensure_node
-        if [ -f "$PI_DIR/.version" ]; then
-            echo "  Current pi: v$(cat "$PI_DIR/.version")"
+        forward=0
+        update_mode=""
+        has_all=0
+        has_extensions=0
+        has_self=0
+        has_help=0
+        positional_count=0
+        target=""
+        pin=""
+        trust_args=()
+
+        for arg in "${@:2}"; do
+            case "$arg" in
+                --all) has_all=1 ;;
+                --extensions) has_extensions=1 ;;
+                --self) has_self=1 ;;
+                --force) ;;
+                --approve|-a|--no-approve|-na) trust_args+=("$arg") ;;
+                --help|-h) has_help=1 ;;
+                -*) forward=1 ;;
+                *)
+                    positional_count=$((positional_count + 1))
+                    if [ "$positional_count" -eq 1 ]; then target="$arg"; fi
+                    ;;
+            esac
+        done
+        if [ "$has_help" = "1" ] || [ "$positional_count" -gt 1 ]; then forward=1; fi
+
+        target_self=0
+        target_version=0
+        if [ "$forward" = "0" ] && [ "$positional_count" -eq 1 ]; then
+            case "$target" in
+                self|pi) target_self=1 ;;
+                latest|next|beta|alpha|rc|canary) target_version=1 ;;
+                *)
+                    if [[ "$target" =~ ^v?[0-9]+(\.[0-9]+)*([A-Za-z0-9.+-]+)?$ ]]; then
+                        target_version=1
+                    else
+                        # A package source (npm:, git:, URL, path) is handled by pi itself.
+                        forward=1
+                    fi
+                    ;;
+            esac
         fi
-        if ! check_online; then
-            echo "  [Error] No internet connection. Cannot update."
-            exit 1
+
+        if [ "$forward" = "0" ]; then
+            if [ "$target_version" = "1" ]; then
+                if [ "$has_all" = "1" ] || [ "$has_extensions" = "1" ] || [ "$has_self" = "1" ]; then
+                    # Let pi validate and reject conflicts before anything changes.
+                    forward=1
+                else
+                    update_mode="self"
+                    if [ "$target" != "latest" ]; then pin="${target#v}"; fi
+                fi
+            elif [ "$target_self" = "1" ]; then
+                if [ "$has_all" = "1" ]; then
+                    forward=1
+                elif [ "$has_extensions" = "1" ]; then
+                    update_mode="all"
+                else
+                    update_mode="self"
+                fi
+            elif [ "$has_all" = "1" ]; then
+                if [ "$has_extensions" = "1" ] || [ "$has_self" = "1" ]; then
+                    forward=1
+                else
+                    update_mode="all"
+                fi
+            elif [ "$has_extensions" = "1" ]; then
+                if [ "$has_self" = "1" ]; then
+                    update_mode="all"
+                else
+                    forward=1
+                fi
+            else
+                update_mode="self"
+            fi
         fi
-        # Remove old install so version downgrades are honoured. Unix npm
-        # installs to <prefix>/lib/node_modules; Windows to <prefix>/node_modules.
-        # Clear both so the path is correct regardless of layout.
-        rm -rf "$PI_DIR/lib/node_modules/@earendil-works/pi-coding-agent" \
-               "$PI_DIR/node_modules/@earendil-works/pi-coding-agent"
-        download_pi "${2:-}"
-        echo "  Update complete!"
-        exit 0
+
+        if [ "$forward" = "0" ]; then
+            echo
+            ensure_node
+            if [ -f "$PI_DIR/.version" ]; then
+                echo "  Current pi: v$(cat "$PI_DIR/.version")"
+            fi
+            if ! check_online; then
+                echo "  [Error] No internet connection. Cannot update."
+                exit 1
+            fi
+            # Remove old install so version downgrades are honoured. Unix npm
+            # installs to <prefix>/lib/node_modules; Windows to <prefix>/node_modules.
+            # Clear both so the path is correct regardless of layout.
+            rm -rf "$PI_DIR/lib/node_modules/@earendil-works/pi-coding-agent" \
+                   "$PI_DIR/node_modules/@earendil-works/pi-coding-agent"
+            download_pi "$pin"
+            echo "  Update complete!"
+
+            if [ "$update_mode" = "all" ]; then
+                echo
+                echo "  Updating extensions..."
+                if [ -f "$ROOT/config" ]; then
+                    while IFS='=' read -r key value; do
+                        case "$key" in \#*|"") continue ;; esac
+                        [ -n "$value" ] && export "$key=$value"
+                    done < "$ROOT/config"
+                fi
+                export PI_CODING_AGENT_DIR="$DATA_DIR"
+                export PI_SKIP_VERSION_CHECK=1
+                if [ -d "$NODE_DIR/bin" ]; then export PATH="$NODE_DIR/bin:$PATH"; fi
+                if [ -d "$NODE_DIR" ];     then export PATH="$NODE_DIR:$PATH"; fi
+                CLI="$(pi_cli_js)"
+                if [ "${#trust_args[@]}" -gt 0 ]; then
+                    exec "$(node_exe)" "$CLI" update --extensions "${trust_args[@]}"
+                fi
+                exec "$(node_exe)" "$CLI" update --extensions
+            fi
+            exit 0
+        fi
         ;;
     sync)
         ensure_node
@@ -390,9 +496,14 @@ if [ -d "$GIT_DIR/usr/bin" ];         then export PATH="$GIT_DIR/usr/bin:$PATH";
 
 # Directory argument (drag-and-drop / `pi.sh ./myproject`)
 CLI="$(pi_cli_js)"
-if [ -n "${1:-}" ] && [ -d "$1" ]; then
-    cd "$1"
-    shift
-fi
+case "${1:-}" in
+    update|install|uninstall|remove|list|config|auth|mcp) ;;
+    *)
+        if [ -n "${1:-}" ] && [ -d "$1" ]; then
+            cd "$1"
+            shift
+        fi
+        ;;
+esac
 
 exec "$(node_exe)" "$CLI" "$@"
